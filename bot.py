@@ -26,8 +26,8 @@ NO_HOME = ("Aún no sé dónde está tu casa. En Render → Environment añade H
 
 
 class Bot:
-    def __init__(self, tg, chat_id, fetch=flights.fetch):
-        self.tg, self.chat_id, self.fetch = tg, str(chat_id), fetch
+    def __init__(self, tg, chat_id, fetch=flights.fetch, route=flights.get_route):
+        self.tg, self.chat_id, self.fetch, self.route = tg, str(chat_id), fetch, route
         self.active = False
         self.radius = int(config.RADIUS_KM)
         self.max_alt_ft = config.MAX_ALT_FT
@@ -95,8 +95,25 @@ class Bot:
     def send_aircraft(self, aircraft):
         # Se agrupan de 5 en 5 para no superar los límites de Telegram
         for i in range(0, len(aircraft), 5):
-            self.send("\n\n".join(flights.describe(a, (self.lat, self.lon))
-                                  for a in aircraft[i:i + 5]))
+            group = aircraft[i:i + 5]
+            text = "\n\n".join(flights.describe(a, (self.lat, self.lon), self.route(a.get("flight")))
+                                for a in group)
+            try:   # botón que abre el mapa dentro de Telegram
+                self.send(text, reply_markup=self.map_buttons(group, "web_app"))
+            except TelegramError:   # si Telegram lo rechaza: botón normal que abre el navegador
+                self.send(text, reply_markup=self.map_buttons(group, "url"))
+
+    @staticmethod
+    def map_buttons(group, kind):
+        rows = []
+        for a in group:
+            url = flights.map_url(a)
+            if url:
+                name = str(a.get("flight") or "").strip() or str(a.get("hex"))
+                button = {"text": f"🗺️ Mapa · {name}"}
+                button[kind] = {"url": url} if kind == "web_app" else url
+                rows.append([button])
+        return {"inline_keyboard": rows}
 
     def scan(self, now=None):
         """Una pasada del radar: avisa solo de los aviones que acaban de entrar."""

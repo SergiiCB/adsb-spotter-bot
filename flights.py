@@ -2,6 +2,8 @@
 import html
 import json
 import math
+import re
+import time
 import urllib.error
 import urllib.request
 
@@ -26,11 +28,61 @@ def distance_km(lat1, lon1, lat2, lon2):
     return 6371.0 * 2 * math.asin(math.sqrt(a))
 
 
-def _download(url):
+def _download(url, timeout=10):
     request = urllib.request.Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
+
+
+# ---------- ruta del vuelo (origen y destino) vía adsbdb.com, gratuita y sin clave ----------
+ROUTE_URL = "https://api.adsbdb.com/v0/callsign/{}"
+COUNTRIES = {
+    "France": "Francia", "Italy": "Italia", "Germany": "Alemania", "Spain": "España",
+    "United Kingdom": "Reino Unido", "Switzerland": "Suiza", "Netherlands": "Países Bajos",
+    "Belgium": "Bélgica", "Morocco": "Marruecos", "Algeria": "Argelia", "Tunisia": "Túnez",
+    "Ireland": "Irlanda", "Greece": "Grecia", "Turkey": "Turquía", "Poland": "Polonia",
+    "Denmark": "Dinamarca", "Sweden": "Suecia", "Norway": "Noruega", "Egypt": "Egipto",
+    "United States": "Estados Unidos", "Qatar": "Catar", "Czech Republic": "Chequia",
+    "United Arab Emirates": "Emiratos Árabes Unidos", "Finland": "Finlandia",
+}
+_route_cache = {}
+
+
+def _place(p):
+    city = p.get("municipality") or p.get("name") or "?"
+    code = p.get("iata_code") or p.get("icao_code")
+    country = COUNTRIES.get(p.get("country_name"), p.get("country_name"))
+    text = f"{city} ({code})" if code else city
+    return f"{text}, {country}" if country else text
+
+
+def get_route(callsign, download=lambda url: _download(url, 4), clock=time.time):
+    """Devuelve {'origin': ..., 'destination': ...} o None. Con caché en memoria."""
+    cs = str(callsign or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{3,8}", cs):
+        return None
+    hit = _route_cache.get(cs)
+    if hit and clock() < hit[0]:
+        return hit[1]
+    route, ttl = None, 600            # si falla, no se reintenta durante 10 minutos
+    try:
+        flight = download(ROUTE_URL.format(cs))["response"]["flightroute"]
+        route = {"origin": _place(flight["origin"]), "destination": _place(flight["destination"])}
+        ttl = 6 * 3600
+    except urllib.error.HTTPError as e:
+        ttl = 3600 if e.code == 404 else 600
+    except Exception:
+        pass
+    if len(_route_cache) > 500:
+        _route_cache.clear()
+    _route_cache[cs] = (clock() + ttl, route)
+    return route
+
+
+def map_url(a):
+    icao = str(a.get("hex") or "").lstrip("~")
+    return f"https://globe.adsb.fi/?icao={icao}" if re.fullmatch(r"[0-9a-fA-F]{6}", icao) else None
 
 
 def fetch(lat, lon, radius_km, download=_download):
@@ -105,7 +157,7 @@ def heading_text(track):
     return f"{arrow} hacia el {name} ({round(track)}°)"
 
 
-def describe(a, center):
+def describe(a, center, route=None):
     """Texto HTML de un avión para Telegram."""
     def clean(value, default):
         return html.escape(str(value or "").strip() or default)
@@ -126,11 +178,16 @@ def describe(a, center):
     speed = f"{round(gs * NM_KM)} km/h ({round(gs)} kt)" if isinstance(gs, (int, float)) else "desconocida"
     heading = heading_text(a.get("track", a.get("true_heading")))
     d = distance_km(center[0], center[1], a["lat"], a["lon"])
-    link = f"https://globe.adsb.fi/?icao={clean(a.get('hex'), '').lstrip('~')}"
+    if route:
+        trip = (f"Viene de: {html.escape(route['origin'])}\n"
+                f"Va hacia: {html.escape(route['destination'])}\n")
+    else:
+        trip = "Ruta: no disponible\n"
     return (f"✈️ <b>{callsign}</b> · {airline}\n"
             f"Modelo: {model}\n"
             f"Matrícula: {registration}\n"
             f"Altitud: {altitude}\n"
             f"Velocidad: {speed}\n"
+            f"{trip}"
             f"Rumbo: {heading}\n"
-            f"A {d:.0f} km de ti · <a href=\"{link}\">ver en el mapa</a>")
+            f"A {d:.0f} km de ti")

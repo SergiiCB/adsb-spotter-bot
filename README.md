@@ -1,10 +1,10 @@
 # ✈️ Radar de aviones para Telegram
 
 Bot que avisa en el móvil cada vez que un avión entra en una zona. Por defecto,
-un círculo de 65 km alrededor de tu casa (o de donde estés tú). Se enciende y apaga desde Telegram.
+un círculo de 50 km alrededor de tu casa (o de donde estés tú). Se enciende y apaga desde Telegram.
 
 - Hosting: Render (plan Free) + UptimeRobot (plan Free)
-- Datos: [adsb.fi](https://adsb.fi) y, de reserva, [adsb.lol](https://adsb.lol) (ODbL). Sin claves. Uso personal no comercial.
+- Datos: [adsb.fi](https://adsb.fi) y, de reserva, [adsb.lol](https://adsb.lol) (ODbL). Rutas (origen y destino): [adsbdb.com](https://www.adsbdb.com). Sin claves. Uso personal no comercial.
 - Sin dependencias externas
 
 ## Instalación
@@ -65,6 +65,9 @@ En Telegram envía `/estado`, luego pulsa **👀 Ver ahora** (comprueba que lleg
 | 👀 Ver ahora / `/ahora` | Lista los aviones que hay ahora (máx. 15) |
 | `/radio 70` | Cambia el radio (km, de 5 a 200) |
 | `/altura 6000` | Solo aviones por debajo de 6000 m (`0` = todos) |
+
+Cada aviso lleva un botón **🗺️ Mapa** que abre el mapa en directo dentro de Telegram.
+El origen y destino salen de una base de datos de rutas programadas: pueden faltar o no coincidir si el vuelo se desvía.
 
 El estado se guarda en un mensaje fijado del chat, así sobrevive a los reinicios. No lo desfijes.
 

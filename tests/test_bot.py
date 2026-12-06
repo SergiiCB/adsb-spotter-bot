@@ -8,18 +8,21 @@ os.environ["HOME_LAT"], os.environ["HOME_LON"] = "41.9", "1.8"   # punto de prue
 
 import config
 import flights
+import urllib.error
 from bot import Bot, ON, OFF
+from telegram_api import TelegramError
 
 
 class FakeTelegram:
     def __init__(self):
-        self.sent, self.pinned, self.next_id = [], None, 0
+        self.sent, self.pinned, self.next_id, self.markups = [], None, 0, []
 
     def call(self, method, **p):
         if method == "sendMessage":
             self.next_id += 1
             self.last = {"message_id": self.next_id, "text": p["text"]}
             self.sent.append(p["text"])
+            self.markups.append(p.get("reply_markup"))
             return self.last
         if method == "pinChatMessage":
             self.pinned = self.last
@@ -47,7 +50,7 @@ class Tests(unittest.TestCase):
     def setUp(self):
         self.tg = FakeTelegram()
         self.planes = [plane()]
-        self.bot = Bot(self.tg, 1, fetch=lambda *a: ("test", self.planes))
+        self.bot = Bot(self.tg, 1, fetch=lambda *a: ("test", self.planes), route=lambda cs: None)
 
     def alerts(self):
         return [t for t in self.tg.sent if "VLG123" in t]
@@ -86,6 +89,62 @@ class Tests(unittest.TestCase):
                  plane("d", alt_baro=40000), plane("e", seen_pos=120)]
         got = flights.in_zone(items, config.HOME_LAT, config.HOME_LON, 55, 20000)
         self.assertEqual([a["hex"] for a in got], ["a"])
+
+    def test_map_button_opens_inside_telegram(self):
+        self.bot.handle(message(ON))
+        self.planes = [plane("abc123")]
+        self.bot.scan(0)
+        button = self.tg.markups[-1]["inline_keyboard"][0][0]
+        self.assertEqual(button["web_app"]["url"], "https://globe.adsb.fi/?icao=abc123")
+        self.assertIn("VLG123", button["text"])
+
+    def test_map_button_falls_back_to_normal_link(self):
+        class Strict(FakeTelegram):
+            def call(self, method, **p):
+                if "web_app" in str(p.get("reply_markup")):
+                    raise TelegramError("sendMessage: HTTP 400")
+                return super().call(method, **p)
+        tg = Strict()
+        bot = Bot(tg, 1, fetch=lambda *a: ("t", [plane()]), route=lambda cs: None)
+        bot.handle(message(ON))
+        bot.scan(0)
+        self.assertEqual(len(self.alerts_in(tg)), 1)
+        self.assertIn("url", tg.markups[-1]["inline_keyboard"][0][0])
+
+    def alerts_in(self, tg):
+        return [t for t in tg.sent if "VLG123" in t]
+
+    def test_route_shown_and_failure_tolerated(self):
+        route = {"origin": "Paris (CDG), Francia", "destination": "Barcelona (BCN), España"}
+        text = flights.describe(plane(), (42, 1.8), route)
+        self.assertIn("Viene de: Paris (CDG), Francia", text)
+        self.assertIn("Va hacia: Barcelona (BCN), España", text)
+        self.assertIn("Ruta: no disponible", flights.describe(plane(), (42, 1.8), None))
+
+    def test_get_route_parsing_cache_and_errors(self):
+        flights._route_cache.clear()
+        calls = []
+        reply = {"response": {"flightroute": {
+            "origin": {"municipality": "Paris", "iata_code": "CDG", "country_name": "France"},
+            "destination": {"municipality": "Barcelona", "iata_code": "BCN", "country_name": "Spain"}}}}
+        def download(url):
+            calls.append(url)
+            return reply
+        now = [0]
+        route = flights.get_route("vlg8374", download, lambda: now[0])
+        self.assertEqual(route["origin"], "Paris (CDG), Francia")
+        self.assertEqual(route["destination"], "Barcelona (BCN), España")
+        flights.get_route("VLG8374", download, lambda: now[0])
+        self.assertEqual(len(calls), 1)                         # segunda vez: caché
+        def not_found(url):
+            raise urllib.error.HTTPError(url, 404, "nf", {}, None)
+        self.assertIsNone(flights.get_route("ZZZ999", not_found, lambda: now[0]))
+        self.assertIsNone(flights.get_route("", download, lambda: now[0]))      # sin indicativo
+        self.assertIsNone(flights.get_route("../x", download, lambda: now[0]))  # indicativo raro
+        self.assertEqual(len(calls), 1)
+        def broken(url):
+            raise OSError()
+        self.assertIsNone(flights.get_route("AAA111", broken, lambda: now[0]))
 
     def test_without_home_asks_to_configure(self):
         saved = config.HOME_LAT, config.HOME_LON

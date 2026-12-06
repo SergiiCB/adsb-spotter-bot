@@ -31,7 +31,7 @@ CHAT_ID = os.environ.get("CHAT_ID", "").strip()
 # Al apagar el bot se vuelve a esta ubicación.
 HOME_LAT = _num("HOME_LAT", None)
 HOME_LON = _num("HOME_LON", None)
-RADIUS_KM = _num("RADIUS_KM", 65)
+RADIUS_KM = _num("RADIUS_KM", 50)
 MAX_ALT_FT = int(_num("MAX_ALT_FT", 0))    # 0 = sin filtro de altitud
 
 POLL_SECONDS = max(10, _num("POLL_SECONDS", 20))
